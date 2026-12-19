@@ -42,7 +42,20 @@ function normalize(q) {
 }
 let bank = read("bank", []).map(normalize);
 const hist = read("hist", []);
-const latest = new Map(hist.map((h) => [h.id, h.ok]));
+// Replay existing attempts so older installations and interrupted writes recover.
+const completedIds = new Set();
+const wrongIds = new Set();
+function applyAttempt({ id, ok }) {
+  completedIds.add(id);
+  if (ok) wrongIds.delete(id);
+  else wrongIds.add(id);
+}
+function saveProgress() {
+  save("completedIds", [...completedIds]);
+  save("wrongIds", [...wrongIds]);
+}
+hist.forEach(applyAttempt);
+saveProgress();
 const pages = ["홈", "문제 풀기", "오답노트", "학습 통계"];
 const paths = [
   "M3 10L12 3L21 10V21H15V14H9V21H3Z",
@@ -80,8 +93,8 @@ const positions = session.positions || {};
 const inSubject = (q) => !subject.value || subject.value === q.subject;
 const filtered = () =>
   bank.filter((q) => inSubject(q) && (!unit.value || q.unit === unit.value));
-const wrong = (q) => latest.get(q.id) === false;
-const completed = (list) => list.filter((q) => latest.has(q.id)).length;
+const wrong = (q) => wrongIds.has(q.id);
+const completed = (list) => list.filter((q) => completedIds.has(q.id)).length;
 
 function options(select, label, values, current) {
   select.replaceChildren(new Option(label, ""));
@@ -118,12 +131,10 @@ function remember() {
     if (queue[index]) {
       positions[key] = {
         id: queue[index].id,
-        order: queue.map((q) => q.id),
+        order: queue.slice(index).map((q) => q.id),
         selected,
         graded,
       };
-    } else if (queue.length) {
-      positions[key] = { finished: true, order: queue.map((q) => q.id) };
     } else delete positions[key];
   }
   save("studySession", {
@@ -139,36 +150,35 @@ function go(i) {
   render();
   window.scrollTo(0, 0);
 }
-function start(retry = false, resume = true, restoreFinished = false) {
+function start(retry = false, restoreScreen = false) {
   review = retry;
   const list = filtered();
-  const saved = resume && positions[positionKey()];
-  const byId = new Map(list.map((q) => [q.id, q]));
-  if (saved?.finished && restoreFinished) {
-    const known = new Set(saved.order);
-    queue = saved.order.map((id) => byId.get(id)).filter(Boolean);
-    const end = queue.length;
-    queue.push(...list.filter((q) => !known.has(q.id) && (!retry || wrong(q))));
-    show(end);
-    return;
-  }
-  if (saved && byId.has(saved.id)) {
-    // Preserve the current round across reordering and append new IDs only once.
-    const known = new Set(saved.order);
-    queue = saved.order.map((id) => byId.get(id)).filter(Boolean);
-    queue.push(...list.filter((q) => !known.has(q.id) && (!retry || wrong(q))));
-    index = queue.findIndex((q) => q.id === saved.id);
+  const saved = positions[positionKey()];
+  const current = list.find((q) => q.id === saved?.id);
+  const pending = list.filter(retry ? wrong : (q) => !completedIds.has(q.id));
+  // Only a reload or background sync may restore an already graded explanation.
+  const feedback = restoreScreen && current && saved.graded;
+  const resume =
+    current &&
+    (feedback ||
+      (!saved.graded &&
+        pending.includes(current) &&
+        (!retry || restoreScreen)));
+  queue = pending;
+  if (resume) {
+    if (retry) {
+      // A missed retry stays in the notebook, but only appears once per round.
+      const remaining = saved.order.slice(saved.order.indexOf(current.id) + 1);
+      const byId = new Map(pending.map((q) => [q.id, q]));
+      queue = remaining.map((id) => byId.get(id)).filter(Boolean);
+    } else queue = pending.filter((q) => q.id !== current.id);
+    queue.unshift(current);
+    index = 0;
     selected = saved.selected;
     graded = saved.graded;
     go(1);
     return;
   }
-  queue = retry
-    ? list.filter(wrong)
-    : [
-        ...list.filter((q) => !latest.has(q.id)),
-        ...list.filter((q) => latest.has(q.id)),
-      ];
   show(0);
 }
 function show(i) {
@@ -243,7 +253,7 @@ function render() {
       panel.append(
         button(
           "오답 " + missed.length + "문제 다시 풀기",
-          () => start(true, false),
+          () => start(true),
           "primary",
         ),
       );
@@ -289,18 +299,22 @@ function explain(card, q) {
 function quiz(list) {
   const done = completed(list);
   const q = queue[index];
+  const remaining = review ? list.filter(wrong).length : list.length - done;
+  const counter = row(review ? "남은 오답" : "남은 문제", remaining + "문제");
   if (!q) {
     panel.append(
-      el("h2", queue.length ? "모든 문제를 풀었어요" : "복습할 오답이 없어요"),
+      el("h2", review ? "오답 복습 완료" : "학습 완료"),
+      counter,
       row("완료", done + " / " + list.length + "문제"),
       button("학습 통계", () => go(3), "primary"),
-      button("처음부터 풀기", () => start(false, false), "wide"),
+      button("오답노트", () => go(2), "wide"),
     );
     return;
   }
   const card = el("section");
   card.append(
     el("small", q.subject + " · " + q.unit),
+    counter,
     row("완료", done + " / " + list.length + "문제"),
     bar(done, list.length),
     el("h2", q.q),
@@ -328,9 +342,11 @@ function quiz(list) {
         if (graded || selected < 0) return;
         graded = true;
         const ok = selected === q.c;
-        hist.push({ id: q.id, ok });
-        latest.set(q.id, ok);
+        const attempt = { id: q.id, ok };
+        hist.push(attempt);
         save("hist", hist);
+        applyAttempt(attempt);
+        saveProgress();
         render();
         $("#feedback").scrollIntoView({ block: "nearest" });
       },
@@ -349,8 +365,15 @@ function quiz(list) {
     explain(feedback, q);
     feedback.append(
       button(
-        index + 1 === queue.length ? "학습 완료" : "다음 문제",
-        () => show(index + 1),
+        index + 1 === queue.length
+          ? review
+            ? "오답노트로 돌아가기"
+            : "학습 완료"
+          : "다음 문제",
+        () => {
+          if (review && index + 1 === queue.length) go(2);
+          else show(index + 1);
+        },
         "primary",
       ),
     );
@@ -394,7 +417,7 @@ function merge(data, local = false) {
   $("#notice").textContent = added + "개 추가 · 전체 " + bank.length + "문제";
   save("bank", bank);
   filters();
-  if (page === 1) start(review, true, true);
+  if (page === 1) start(review, true);
   else render();
 }
 function importForm() {
@@ -449,6 +472,6 @@ async function sync(manual = false) {
   }
 }
 filters(session.subject, session.unit);
-if (session.page === 1) start(session.review, true, true);
+if (session.page === 1) start(session.review, true);
 else go(session.page || 0);
 sync();
