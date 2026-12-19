@@ -32,7 +32,11 @@ function save(key, value) {
 function normalize(q) {
   return {
     ...q,
-    subject: q.subject?.trim() || "통합과학",
+    subject:
+      /^(?:[1-4]|chem02-0(?:0[1-9]|1[0-9]|20))$/.test(q.id) &&
+      (!q.subject || q.subject === "통합과학")
+        ? "화학"
+        : q.subject?.trim() || "통합과학",
     unit: q.unit?.trim() || "기타",
   };
 }
@@ -69,26 +73,96 @@ pages.forEach((name, i) => {
   );
   nav.append(b);
 });
-function filters() {
-  const current = subject.value;
-  subject.replaceChildren(new Option("전체 과목", ""));
-  for (const name of new Set(bank.map((q) => q.subject)))
-    subject.add(new Option(name, name));
-  subject.value = current;
-  if (subject.selectedIndex < 0) subject.value = "";
-}
-subject.onchange = () => (page === 1 ? start(review) : render());
+const sciences = ["물리학", "화학", "지구과학", "생명과학"];
+const unit = $("#unit");
+const session = read("studySession", {});
+const positions = session.positions || {};
+const inSubject = (q) => !subject.value || subject.value === q.subject;
 const filtered = () =>
-  bank.filter((q) => !subject.value || subject.value === q.subject);
+  bank.filter((q) => inSubject(q) && (!unit.value || q.unit === unit.value));
 const wrong = (q) => latest.get(q.id) === false;
+const completed = (list) => list.filter((q) => latest.has(q.id)).length;
+
+function options(select, label, values, current) {
+  select.replaceChildren(new Option(label, ""));
+  for (const name of new Set(values)) select.add(new Option(name, name));
+  select.value = current;
+  if (select.selectedIndex < 0) select.value = "";
+}
+function filters(current = subject.value, chapter = unit.value) {
+  options(
+    subject,
+    "전체 과목",
+    [...sciences, ...bank.map((q) => q.subject)],
+    current,
+  );
+  options(
+    unit,
+    "전체 단원",
+    bank.filter(inSubject).map((q) => q.unit),
+    chapter,
+  );
+}
+subject.onchange = () => {
+  filters(subject.value, "");
+  unit.onchange();
+};
+unit.onchange = () => (page === 1 ? start(review) : render());
+
+function positionKey() {
+  return JSON.stringify([subject.value, unit.value, review]);
+}
+function remember() {
+  if (page === 1) {
+    const key = positionKey();
+    if (queue[index]) {
+      positions[key] = {
+        id: queue[index].id,
+        order: queue.map((q) => q.id),
+        selected,
+        graded,
+      };
+    } else if (queue.length) {
+      positions[key] = { finished: true, order: queue.map((q) => q.id) };
+    } else delete positions[key];
+  }
+  save("studySession", {
+    subject: subject.value,
+    unit: unit.value,
+    page,
+    review,
+    positions,
+  });
+}
 function go(i) {
   page = i;
   render();
   window.scrollTo(0, 0);
 }
-function start(retry = false) {
+function start(retry = false, resume = true, restoreFinished = false) {
   review = retry;
   const list = filtered();
+  const saved = resume && positions[positionKey()];
+  const byId = new Map(list.map((q) => [q.id, q]));
+  if (saved?.finished && restoreFinished) {
+    const known = new Set(saved.order);
+    queue = saved.order.map((id) => byId.get(id)).filter(Boolean);
+    const end = queue.length;
+    queue.push(...list.filter((q) => !known.has(q.id) && (!retry || wrong(q))));
+    show(end);
+    return;
+  }
+  if (saved && byId.has(saved.id)) {
+    // Preserve the current round across reordering and append new IDs only once.
+    const known = new Set(saved.order);
+    queue = saved.order.map((id) => byId.get(id)).filter(Boolean);
+    queue.push(...list.filter((q) => !known.has(q.id) && (!retry || wrong(q))));
+    index = queue.findIndex((q) => q.id === saved.id);
+    selected = saved.selected;
+    graded = saved.graded;
+    go(1);
+    return;
+  }
   queue = retry
     ? list.filter(wrong)
     : [
@@ -121,7 +195,7 @@ function stats(name, list, hero = false) {
   const ids = new Set(list.map((q) => q.id));
   const attempts = hist.filter((h) => ids.has(h.id));
   const correct = attempts.filter((h) => h.ok).length;
-  const done = list.filter((q) => latest.has(q.id)).length;
+  const done = completed(list);
   const card = el("section", "", hero ? "hero" : "");
   card.append(
     el("small", name),
@@ -140,6 +214,7 @@ function stats(name, list, hero = false) {
   panel.append(card);
 }
 function render() {
+  remember();
   panel.replaceChildren();
   $("h1").textContent = page === 1 && review ? "오답 복습" : pages[page];
   Array.from(nav.children).forEach((b, i) =>
@@ -151,11 +226,12 @@ function render() {
   if (!list.length) {
     panel.append(
       el("p", "아직 문제가 없어요."),
+      importForm(),
       button("새 문제 받기", () => sync(true), "wide"),
     );
     return;
   }
-  if (page === 1) return quiz();
+  if (page === 1) return quiz(list);
   const missed = list.filter(wrong);
   if (page === 2) {
     if (!missed.length)
@@ -167,7 +243,7 @@ function render() {
       panel.append(
         button(
           "오답 " + missed.length + "문제 다시 풀기",
-          () => start(true),
+          () => start(true, false),
           "primary",
         ),
       );
@@ -210,23 +286,23 @@ function explain(card, q) {
     el("p", q.k),
   );
 }
-function quiz() {
+function quiz(list) {
+  const done = completed(list);
   const q = queue[index];
   if (!q) {
     panel.append(
       el("h2", queue.length ? "모든 문제를 풀었어요" : "복습할 오답이 없어요"),
+      row("완료", done + " / " + list.length + "문제"),
       button("학습 통계", () => go(3), "primary"),
-      button("처음부터 풀기", () => start(), "wide"),
+      button("처음부터 풀기", () => start(false, false), "wide"),
     );
     return;
   }
   const card = el("section");
   card.append(
-    el(
-      "small",
-      q.subject + " · " + q.unit + "  /  " + (index + 1) + " / " + queue.length,
-    ),
-    bar(index + Number(graded), queue.length),
+    el("small", q.subject + " · " + q.unit),
+    row("완료", done + " / " + list.length + "문제"),
+    bar(done, list.length),
     el("h2", q.q),
   );
   q.a.forEach((a, i) => {
@@ -306,7 +382,10 @@ function merge(data, local = false) {
     const q = normalize(item);
     const pos = local ? -1 : bank.findIndex((b) => b.id === q.id);
     if (pos >= 0) bank[pos] = q;
-    else if (!bank.some((b) => b.q === q.q && b.subject === q.subject)) {
+    else if (
+      !local ||
+      !bank.some((b) => b.q === q.q && b.subject === q.subject)
+    ) {
       if (local) q.id = crypto.randomUUID?.() || Date.now() + "-" + added;
       bank.push(q);
       added++;
@@ -315,7 +394,8 @@ function merge(data, local = false) {
   $("#notice").textContent = added + "개 추가 · 전체 " + bank.length + "문제";
   save("bank", bank);
   filters();
-  render();
+  if (page === 1) start(review, true, true);
+  else render();
 }
 function importForm() {
   const form = el("details"),
@@ -368,6 +448,7 @@ async function sync(manual = false) {
     $("#notice").textContent = "새 문제 받기 실패 · " + e.message;
   }
 }
-filters();
-render();
+filters(session.subject, session.unit);
+if (session.page === 1) start(session.review, true, true);
+else go(session.page || 0);
 sync();
