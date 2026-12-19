@@ -9,23 +9,51 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>한 문제 · 종합 학습</title>
     <link rel="stylesheet" href="./style.css" />
-    <script defer src="./app.js"></script>
+    <script type="module" src="./account.js"></script>
   </head>
   <body>
     <main>
       <header>
         <strong><i>✓</i> 한 문제</strong><button id="theme"></button>
       </header>
-      <h1>홈</h1>
-      <label
-        >과목 선택<select id="subject">
-          <option value="">전체 과목</option>
-        </select></label
-      >
-      <label>단원 선택<select id="unit"></select></label>
-      <div id="notice" role="status"></div>
-      <div id="panel"></div>
+      <section id="welcome">
+        <h1>한 문제씩, 꾸준히</h1>
+        <p>
+          Google 계정으로 로그인하면 다른 기기에서도 학습 기록을 이어갈 수
+          있어요.
+        </p>
+        <button id="google" class="primary" disabled>
+          Google 계정으로 로그인
+        </button>
+        <button id="guest" class="wide">이 기기에서만 학습</button>
+      </section>
+      <div id="authStatus" role="status"></div>
+      <div id="workspace" hidden>
+        <details id="account">
+          <summary id="identity"></summary>
+          <button id="change" class="wide">계정 전환</button>
+          <button id="logout" class="wide">로그아웃</button>
+        </details>
+        <div id="cloudStatus" role="status"></div>
+        <button id="retry" hidden>동기화 다시 시도</button>
+        <section id="migration" hidden>
+          <h2>기기 기록 가져오기</h2>
+          <p id="consent"></p>
+          <button id="accept" class="primary">기록 합치기</button>
+          <button id="decline" class="wide">가져오지 않기</button>
+        </section>
+        <div id="storageError" role="alert"></div>
+        <h1 id="pageTitle">홈</h1>
+        <label
+          >과목 선택<select id="subject">
+            <option value="">전체 과목</option>
+          </select></label
+        >
+        <label>단원 선택<select id="unit"></select></label>
+        <div id="notice" role="status"></div>
+        <div id="panel"></div>
+      </div>
     </main>
-    <nav aria-label="주 메뉴"></nav>
+    <nav hidden aria-label="주 메뉴"></nav>
   </body>
 </html>
