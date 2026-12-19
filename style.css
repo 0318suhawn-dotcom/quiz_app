@@ -240,3 +240,32 @@ svg {
 label + label {
   margin-top: 8px;
 }
+[hidden] {
+  display: none !important;
+}
+#welcome {
+  margin-top: 8vh;
+  padding: 24px;
+}
+#welcome p,
+#migration p {
+  color: var(--sub);
+}
+#account {
+  margin: 6px 0;
+  padding: 10px 14px;
+  font-size: 14px;
+}
+#identity {
+  color: var(--blue);
+  font-weight: 600;
+}
+#cloudStatus,
+#authStatus {
+  font-size: 14px;
+  color: var(--sub);
+}
+#storageError,
+#cloudStatus.bad {
+  color: var(--red);
+}

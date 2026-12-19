@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/attempts/{eventId} {
+      function owner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+      function validAttempt(d) {
+        return d.keys().hasOnly(['id', 'ok', 'at', 'subject', 'question'])
+          && d.id is string && d.id.size() > 0
+          && d.subject is string && d.ok is bool
+          && d.at is int && d.at >= 0
+          && (!('question' in d) || (d.question is map && d.question.id == d.id));
+      }
+      allow read: if owner();
+      allow create: if owner() && validAttempt(request.resource.data);
+      // Retrying the same event must never modify an existing attempt.
+      allow update: if owner() && request.resource.data == resource.data;
+      allow delete: if false;
+    }
+  }
+}

@@ -8,14 +8,14 @@ root = Path(__file__).resolve().parents[1]
 questions = json.loads((root / "questions.json").read_text())
 bank = questions[:2]
 first, second = bank
-url = "http://quiz.test/"
+url = "https://quiz.test/"
 
 
 def serve(route):
     path = route.request.url.removeprefix(url)
     if path == "questions.json":
         route.fulfill(json=bank)
-    elif path in ("", "app.js", "style.css"):
+    elif path in ("", "app.js", "account.js", "history.js", "style.css"):
         route.fulfill(path=root / (path or "index.html"))
     else:
         route.abort()
@@ -53,6 +53,7 @@ with sync_playwright() as pw:
         expect(q["k"])
 
     page = open_tab()
+    click("이 기기에서만 학습")
     click("문제 풀기")
     expect("2문제")
     answer(first, True)
